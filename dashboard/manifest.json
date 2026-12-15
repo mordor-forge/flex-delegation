@@ -1,0 +1,8 @@
+{
+  "name": "flex-delegation",
+  "label": "Flex Delegation",
+  "description": "Hybrid delegation route, policy, and ledger backend for the Flex Delegation Desktop pane.",
+  "icon": "GitBranch",
+  "version": "0.8.1",
+  "api": "plugin_api.py"
+}

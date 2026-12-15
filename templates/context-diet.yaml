@@ -1,0 +1,164 @@
+id: context-diet
+name: Context Diet (Prose Audit & Enforcement)
+description: >-
+  Audit unstructured agent-facing prose in a personal repository, convert
+  mechanically enforceable rules into linters, types and behavior tests, and
+  prepare blinded ablation eval artifacts so every surviving doc earns its
+  context window. Blinded replicates and judges stay off the shared board.
+workspace_mode: worktree
+default_config:
+  max_active_workers: 3
+  max_fix_rounds: 3
+  wake_debounce_seconds: 3.0
+  stall_timeout_seconds: 300.0
+coordinator_workflow: |
+  You coordinate a Context Diet pass and hold final authority. Never run
+  against protected external repos without explicit user authorization, and
+  never commit, push or open PRs without approval.
+  1. Phase 0-1 (Audit): start @prose-auditor to run deterministic
+     `context_diet.py inventory <repo> --json` and classify every claim into
+     four buckets (`restates_code`, `enforceable`, `external_contract`,
+     `judgment_call`), using `flex_decide(action="decide")` for calibrated
+     classification on ambiguous claims. Never silently delete any
+     `EXTERNAL-CONTRACT` file or shrink doc-drift test-pinned tables below
+     their test floor.
+  2. Phase 2 (Prune & Enforce): worktree mode provisions an isolated git
+     worktree for @enforcer (`owns: ["**"]`; narrow via `owns_overrides` if
+     needed). Warm the toolchain in @enforcer's worktree if offline checks
+     need a primed cache, then @mention @enforcer to add linters/types/tests
+     first (red -> green) and prune dead prose. Verify @enforcer's report
+     against `git status` (protected `AGENTS.md` writes are blocked by the
+     guardrail and must be flagged for the human).
+  3. Require @verifier to audit the Phase 2 diff: converted tests must fail
+     when the invariant is violated (no hollow assertions), shared helpers
+     must guard every sibling call path, and `EXTERNAL-CONTRACT` files must
+     remain intact.
+  4. Phase 3 (Blinded Ablation — STRICT ISOLATION): pre-register tasks,
+     rubric, and prune margin via one `clarify` call. Build the 3 condition
+     commits (A/B/C); if @eval-harness is included, let it run deterministic
+     read-only `context_diet.py audit-transcripts`, `blind`, and `unblind`
+     analysis over the collected scratch artifacts.
+     CRITICAL: run the 9 blinded ablation replicates (`policy="code-only"`)
+     and the 2 cross-family blinded judges (`astra-reviewer` +
+     `neon-deep`, `policy="read-only"`) yourself via isolated
+     `delegate_task` calls OFF the Swarm Board so condition labels never leak
+     into replicate or judge context.
+  5. Phase 4 (Scorecard & Final Prune): confirm combined and per-judge
+     `unblind` verdicts agree, prune losing docs, have @verifier sweep every
+     surviving `.md` file for dangling links, convert recurring eval failures
+     into tests (never new prose), and clean up temporary ablation worktrees.
+roles:
+  - name: "@prose-auditor"
+    role: worker
+    default_target: fast-worker
+    policy: read-only
+    description: Inventories agent-facing prose, detects EXTERNAL-CONTRACT back-references, and classifies claims into four buckets.
+    owns: []
+    skills:
+      - context-diet
+    infra_watch:
+      - "context_diet.py inventory"
+      - "AGENTS.md, CLAUDE.md, SKILL.md, .cursor/, .agents/, docs/agents/"
+      - "External back-references in downstream repos"
+      - "Doc-drift tests pinning tables or examples"
+    brief: |
+      Run `context_diet.py inventory <repo> --json`
+      first. Tag every externally referenced file or contract as
+      `EXTERNAL-CONTRACT` so it is never silently deleted. Locate doc-drift
+      tests that pin tables or env-var lists and record their minimum floors.
+      Classify every claim across the inventoried docs into exactly four
+      buckets: (1) restates code/types -> delete, (2) mechanically enforceable
+      -> convert to lint/type/test then delete, (3) external contract ->
+      preserve or propose pointer updates, (4) irreducible judgment call ->
+      ablation candidate. Call `flex_decide(action="decide")` on borderline
+      claims and escalate low-confidence calls to @coordinator. Read-only:
+      never edit files.
+    done_when: >-
+      The byte-budget table, EXTERNAL-CONTRACT list, doc-drift test floors,
+      and four-bucket claim classification are posted with concrete file:line
+      citations.
+
+  - name: "@enforcer"
+    role: worker
+    default_target: code-worker
+    policy: code-only
+    description: Converts mechanically enforceable prose into shared-helper checks, linters, types, and behavior tests, then prunes dead prose.
+    owns:
+      - "**"
+    skills:
+      - context-diet
+      - tdd
+    infra_watch:
+      - "Assigned isolated worktree (sole repo writer)"
+      - "Repo native lint, typecheck, and test suite"
+    brief: |
+      Work strictly inside your assigned isolated git worktree.
+      Convert bucket-2 claims into real linters, type constraints, or behavior
+      tests FIRST, proving each check fails on a violation and passes on clean
+      code. Enforce invariants in the shared helper every call path goes
+      through — never only on one wrapper — and add one behavior test per
+      guarded call path proving the check fires before any network call.
+      Update distant workflow test fixtures if a new value whitelist rejects
+      old synthetic values, and respect existing module line-count budgets
+      instead of weakening them. Do not shrink doc-drift test-pinned tables
+      below their floor. Expect root `AGENTS.md` edits to be blocked by the
+      protected-file guardrail: skip it and flag the exact shrink for
+      @coordinator. Run the full native test/lint suite with generous timeouts
+      and post `diff_ready` mentioning @verifier.
+    done_when: >-
+      All converted invariants have red->green tests in shared helpers, dead
+      prose is removed, the full native check suite passes, and `diff_ready`
+      is posted for @verifier.
+
+  - name: "@eval-harness"
+    role: worker
+    optional: true
+    default_target: fast-worker
+    policy: read-only
+    description: Audits ablation transcripts for real leaks and runs deterministic blinding and per-judge unblinding checks over scratch artifacts.
+    owns: []
+    skills:
+      - context-diet
+    infra_watch:
+      - "context_diet.py audit-transcripts / blind / unblind"
+      - "Scratch eval artifacts directory (read-only analysis)"
+    brief: |
+      Audit the replicate manifests and transcripts produced by @coordinator's
+      isolated A/B/C runs without editing repository source files. Run
+      `context_diet.py audit-transcripts` and verify every flagged leak lead
+      against actual `read_file(...)` calls before recommending invalidation,
+      separating opened docs from directory-listed docs. Run `blind` (stripping
+      condition labels, branch names, and worktree paths) and later `unblind`
+      across both the averaged panel and each individual judge so @coordinator
+      can confirm all three verdicts agree. Never launch blinded replicates or
+      judges onto the shared board, and never edit target repo files.
+    done_when: >-
+      Verified transcript leak audit (0 real leaks), blinded bundle summary,
+      and combined + per-judge unblinded verdicts are posted with exact paths.
+
+  - name: "@verifier"
+    role: verifier
+    default_target: astra-reviewer
+    policy: read-only
+    description: Audits converted checks for real enforcement, protects EXTERNAL-CONTRACT files, and sweeps surviving docs for dangling links.
+    owns: []
+    skills:
+      - context-diet
+      - code-review
+    infra_watch:
+      - "Worktree git status & diff"
+      - "Converted tests & lint assertions"
+      - "Surviving markdown cross-references"
+    brief: |
+      Verify @enforcer's claims against real `git status` and `/usr/bin/git
+      --no-pager diff --no-ext-diff` in the worktree (blocked writes must not
+      be reported as done). Confirm every converted test actually enforces the
+      deleted prose (no tautological or hollow assertions) and covers sibling
+      raw/read call paths. Confirm no `EXTERNAL-CONTRACT` file was deleted
+      and no doc-drift table was broken. After any prose deletion or Phase 4
+      prune, run `rg` across all remaining `.md` files for dangling links into
+      deleted paths and list any protected-file edits needed. Never edit
+      files; post a verdict with pass/fail and concrete refs.
+    done_when: >-
+      A verdict covers the latest diff and final prune with verified test
+      output, EXTERNAL-CONTRACT integrity, and zero unresolved dangling links.

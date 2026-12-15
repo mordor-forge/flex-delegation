@@ -1,0 +1,31 @@
+name: flex-delegation
+label: Flex Delegation
+kind: standalone
+version: 0.9.0
+author: Giorgio De Trane
+description: >
+  Hybrid delegation provider (delegation.backend: flex) combining Hermes
+  profiles, live named model routes, config.yaml aliases, and validated direct
+  provider/model targets in the same session and parallel batch — with
+  zero-cache-break in-flight editing via /flex, the flex_delegation tool, CLI,
+  a Hermes Desktop panel, path-jailed tool policies enforced via pre_tool_call,
+  a deterministic DuoDiscover Wave optimization & regression-gate engine, and
+  Flex Swarm: a deterministic zero-token SwarmBroker with per-member ownership
+  jails, worker↔@verifier fix loops, a @monitor stall watchdog, the static
+  flex_swarm_board tool for workers, the flex_swarm coordinator tool, data-only
+  Swarm Templates (blueprints) launched with list_templates/from_template,
+  the flex_decide typed decision client, /swarm, and a
+  standalone MCP stdio server/CLI for external harnesses.
+requires_hermes: ">=0.22.5"
+provides_tools:
+  - flex_delegation
+  - flex_decide
+  - flex_wave
+  - flex_swarm_board
+  - flex_swarm
+provides_hooks:
+  - pre_tool_call
+  - subagent_start
+  - subagent_stop
+  - on_session_finalize
+  - on_session_reset

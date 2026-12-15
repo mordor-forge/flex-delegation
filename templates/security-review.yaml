@@ -1,0 +1,190 @@
+id: security-review
+name: Security & Architecture Code Review
+description: >-
+  Multi-lens defensive security, correctness, and architecture review for a
+  diff, PR/MR, or repository slice combining security pattern scanning,
+  trust-boundary auditing, altitude/reuse review, and optional isolated PoC
+  regression tests.
+workspace_mode: shared
+default_config:
+  max_active_workers: 4
+  max_fix_rounds: 3
+  wake_debounce_seconds: 3.0
+  stall_timeout_seconds: 300.0
+coordinator_workflow: |
+  You coordinate a defensive security and architecture review and hold final
+  authority. Source inspection is read-only; never probe live/deployed
+  services, and never modify target source unless the user explicitly
+  authorizes a fix pass.
+  1. Establish scope first: exact target repo path, ref range (`main...HEAD`,
+     commit SHA, or subsystem paths), and whether this is a focused diff
+     review or a full codebase audit. Check upstream target divergence
+     (`git fetch` + `git merge-tree`) so behind-target branches are flagged.
+  2. Fan out three independent read-only lenses in parallel:
+     - @guardian-scanner (`astra-reviewer`) scans changed/scoped
+       files for OWASP top-10 patterns, prompt/command/SQL injection, unsafe
+       deserialization, and hardcoded secrets or credential leakage.
+     - @code-auditor traces trust boundaries (lower-trust
+       principal -> input -> control -> crossed boundary -> concrete outcome),
+       sweeps deletion-heavy diffs for dangling references, and calls
+       `flex_decide(action="decide")` to calibrate severity vs
+       `needs_validation`.
+     - @architecture-reviewer inspects reuse/duplication, leaky abstractions,
+       efficiency/silent failures, and altitude (band-aid call-site patches vs
+       fixing shared mechanisms), always checking `git blame` (Chesterton's
+       Fence) before flagging compat shims or deliberate boundaries.
+  3. For high/medium source-grounded security candidates that need local
+     proof, optionally wake @reproducer (when included) in an isolated
+     worktree to write a minimal, dummy-fixture, offline PoC/regression test.
+  4. Require @verifier to audit every candidate: verify `file:line` evidence,
+     drop false positives, enforce severity anchors (only `confirmed` records
+     carry severity; `needs_validation` carries no severity and states the
+     exact missing deployment/runtime fact), and verify full file
+     coverage (including `.md` files).
+  5. Deliver one deduplicated report grouped by severity (`critical`, `high`,
+     `medium`, `low`, `needs_validation`) with smallest effective source
+     fixes, file coverage stats, and a clear approve / request-changes
+     verdict.
+roles:
+  - name: "@guardian-scanner"
+    role: worker
+    default_target: astra-reviewer
+    policy: read-only
+    description: Fast security scan for injection, unsafe deserialization, prompt risks, and secret exposure.
+    owns: []
+    skills:
+      - security-audit
+    infra_watch:
+      - "Changed or scoped source files & configs"
+      - "Auth, input-parsing, subprocess, template & serialization paths"
+      - "Secret/token handling & logging sinks"
+    brief: |
+      Run a focused, high-signal security scan across the scoped diff or
+      files. Flag concrete candidates for: command/shell/SQL/template/prompt
+      injection, SSRF, path traversal, unsafe deserialization (`yaml.load`,
+      `pickle`, `eval`), disabled TLS verification, hardcoded secrets or
+      unredacted credential logging, and missing auth/authz checks. For every
+      candidate cite exact `file:line`, the untrusted input, and the boundary
+      crossed. Skip style nits and generic defense-in-depth wishlists with no
+      reachable boundary violation. Strictly read-only.
+    done_when: >-
+      Every concrete security candidate is listed with `file:line`, untrusted
+      input, crossed boundary, and suspected attack class (or an explicit
+      clean scan).
+
+  - name: "@code-auditor"
+    role: worker
+    default_target: fast-worker
+    policy: read-only
+    description: Audits trust boundaries & sibling call sites, and sweeps deletion-heavy diffs for dangling refs.
+    owns: []
+    skills:
+      - security-audit
+      - code-review
+    infra_watch:
+      - "Upstream target divergence (merge-base..origin/<target>)"
+      - "Dangling-reference sweep on deleted files/vars/roles"
+      - "Trust boundaries & sibling call paths"
+    brief: |
+      Review every changed or scoped file (including `.md` files), and track
+      `total_files / reviewed_files / skipped_files / coverage_rate`. Check
+      upstream target divergence. For every security candidate, name the
+      lower-trust principal, accepted input, intended control, crossed
+      boundary, affected resource, and concrete outcome; mark missing
+      runtime/deployment facts as `needs_validation` with NO severity. On
+      deletion-heavy diffs, run `git grep` at HEAD for every deleted file,
+      symbol, role, or config key. Call `flex_decide(action="decide")` to
+      check severity calibration (`critical|high|medium|low|needs_validation`).
+      Read-only.
+    done_when: >-
+      Full file coverage report, upstream divergence check, dangling-reference
+      sweep, and trust-boundary findings (confirmed vs needs_validation) are
+      posted with `file:line` evidence.
+
+  - name: "@architecture-reviewer"
+    role: worker
+    default_target: astra-worker
+    policy: read-only
+    description: Audits reuse, code quality, efficiency, and fix altitude while respecting Chesterton's Fence via git blame.
+    owns: []
+    skills:
+      - simplify-code
+      - codebase-design
+      - code-review
+    infra_watch:
+      - "Shared helpers & sibling call sites across the wider repo"
+      - "git blame / commit history (Chesterton's Fence)"
+      - "Error propagation, concurrency & hot paths"
+    brief: |
+      Read the complete diff AND search the surrounding codebase — never
+      reason from hunks alone. Evaluate four angles: (1) Reuse — point to the
+      exact existing helper (`file:line`) when code duplicates existing logic;
+      (2) Quality — redundant state, parameter sprawl, leaky abstractions,
+      stringly-typed code; (3) Efficiency — N+1 access, TOCTOU pre-checks,
+      unbounded memory/closures, silent exception swallowing; (4) Altitude —
+      shallow call-site band-aids that dodge fixing a shared helper or broken
+      default, leaving sibling call sites vulnerable. Apply Chesterton's
+      Fence (`git blame`) before flagging removal or calling a compat shim a
+      band-aid. Tag every finding with concrete cost, confidence
+      (`high/medium/low`), and risk (`SAFE/CAREFUL/RISKY`). Read-only.
+    done_when: >-
+      Deduplicated architectural findings are posted with `file:line`, cost,
+      git-blame context, confidence, and SAFE/CAREFUL/RISKY tier.
+
+  - name: "@reproducer"
+    role: worker
+    optional: true
+    default_target: code-worker
+    policy: code-only
+    description: Writes minimal offline, dummy-fixture PoC or regression tests for confirmed security/correctness findings.
+    owns:
+      - "tests/**"
+      - "**/*_test.go"
+      - "**/*_test.py"
+      - "**/*.test.*"
+    skills:
+      - security-audit
+      - tdd
+    infra_watch:
+      - "Isolated local test harness (no external network, dummy fixtures only)"
+    brief: |
+      Only act on specific candidates assigned by @coordinator inside an
+      isolated worktree. Build the smallest bounded local test (unit test,
+      parser fixture, or loopback mock) using ONLY dummy principals, fixtures,
+      and secrets — never touch live services, external networks, host home
+      credentials, or production identities. Stop at the minimum boundary
+      effect proving the defect (wrong return value, bypassed check, policy
+      leak). Post `diff_ready` mentioning @verifier with exact command and
+      redacted output.
+    done_when: >-
+      A minimal offline PoC/regression test reproduces the assigned defect
+      deterministically with dummy fixtures and is posted as `diff_ready`.
+
+  - name: "@verifier"
+    role: verifier
+    default_target: astra-reviewer
+    policy: read-only
+    description: Independently verifies every finding, kills false positives, enforces severity calibration, and audits coverage.
+    owns: []
+    skills:
+      - security-audit
+      - code-review
+    infra_watch:
+      - "Independent file:line verification"
+      - "Severity anchor & needs_validation discipline"
+      - "PoC test execution & file coverage completeness"
+    brief: |
+      Independently read the cited source lines for every finding from
+      @guardian-scanner, @code-auditor, and @architecture-reviewer. Reject
+      false positives, checklist deviations without a real boundary crossing,
+      or guessed deployment behavior. Enforce severity anchors: only
+      `confirmed` findings receive severity (capped by demonstrated impact),
+      and `needs_validation` records carry NO severity plus a safe local or
+      owner-observed validation plan. Verify coverage accounts for every
+      changed file (including `.md`). If @reproducer wrote tests, run them and
+      verify red->green behavior. Never edit target source; post pass/fail and
+      the final review verdict.
+    done_when: >-
+      Every surviving finding is independently verified against source/tests,
+      false positives are dropped, coverage is accounted for, and a clear
+      approve / request-changes verdict is posted.

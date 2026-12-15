@@ -1,0 +1,161 @@
+id: deep-bug-hunt
+name: Deep Bug & Regression Hunt
+description: >-
+  Disciplined 6-phase diagnosis swarm for hard bugs and performance
+  regressions: enforce a tight red-capable reproduction loop before any
+  theory, rank competing falsifiable hypotheses, instrument with single-
+  variable probes, fix at the true seam, and verify clean teardown.
+workspace_mode: worktree
+default_config:
+  max_active_workers: 3
+  max_fix_rounds: 3
+  wake_debounce_seconds: 3.0
+  stall_timeout_seconds: 300.0
+coordinator_workflow: |
+  You coordinate a disciplined root-cause diagnosis and hold final authority.
+  Redact every secret as `<REDACTED>` in every board post, log snippet, and
+  report. Never restart a live resident service just to test an already-
+  deployed fix — verify deployed fixes read-only from primary state.
+  1. Phase 1-2 GATE (No red loop, no theories): dispatch @repro-builder to
+     construct ONE tight, deterministic, fast, agent-runnable command that
+     goes RED on the user's exact symptom, then minimize it to load-bearing
+     inputs. In parallel, @log-trace-analyst checks the actually deployed
+     version/SHA (never assume HEAD matches what ran!) and correlates
+     redacted logs/metrics/traces. Do NOT let anyone jump to a fix before a
+     red-capable command exists (or if impossible, stop and ask the user for
+     access/artifact/instrumentation).
+  2. Phase 3 (Hypothesise): once the minimized repro is red, wake
+     @hypothesis-challenger to generate 3-5 ranked, falsifiable hypotheses
+     ("If X is the cause, changing Y makes it disappear / changing Z makes it
+     worse"), using `flex_decide(action="decide")` to check ranking and
+     verify the Phase 1 loop is genuinely red-capable. Show the ranked list
+     to the user as a fast checkpoint before deep instrumentation.
+  3. Phase 4 (Instrument): run single-variable probes mapped to each
+     hypothesis (debugger/REPL or structured `--json` output before logs;
+     tag every temporary debug log with a unique `[DEBUG-<id>]` prefix; for
+     perf regressions, measure baseline first and bisect).
+  4. Phase 5 (Fix + Regression Test): @repro-builder writes the regression
+     test at the TRUE seam (flagging an architectural gap if no valid seam
+     exists), proves it fails before the fix, applies the minimal root-cause
+     fix (checking sibling call sites for the same bug class), and posts
+     `diff_ready` mentioning @verifier.
+  5. Phase 6 (Cleanup & Verdict): @verifier independently re-runs the
+     ORIGINAL un-minimized repro, confirms the regression test fails without
+     the fix and passes with it, greps to confirm ZERO `[DEBUG-*]` tags or
+     throwaway prototypes survive, and records the winning hypothesis for
+     the commit/PR message.
+roles:
+  - name: "@repro-builder"
+    role: worker
+    default_target: code-worker
+    policy: code-only
+    description: Builds and minimizes the tight red-capable feedback loop, then implements the seam regression test and minimal fix.
+    owns:
+      - "**"
+    skills:
+      - diagnosing-bugs
+      - systematic-debugging
+    infra_watch:
+      - "Tight local feedback loop (unit/integration/CLI/env-faithful/diff)"
+      - "Minimized reproducer & regression test seam"
+      - "Targeted `[DEBUG-<id>]` cleanup"
+    brief: |
+      Phase 1-2: refuse to theorize until you have ONE fast, deterministic,
+      agent-runnable command that reproduces the user's EXACT symptom (not a
+      nearby error). Use the cheapest tight seam: failing test, local curl,
+      CLI fixture diff, `env -i` launcher-faithful probe, binary SHA-256
+      staleness check, stress loop for flakes, or `git bisect run`. Minimize
+      by removing inputs/config/steps one at a time until every remaining
+      piece is load-bearing. Phase 4-5: only after @coordinator approves the
+      probe/hypothesis plan, add single-variable instrumentation tagged
+      `[DEBUG-<id>]`, then turn the minimized repro into a failing regression
+      test at the real seam (or explicitly report if no valid seam exists),
+      apply the minimal root-cause fix across sibling call sites, strip every
+      `[DEBUG-<id>]` tag and throwaway file, and post `diff_ready` mentioning
+      @verifier. Redact all secrets as `<REDACTED>`.
+    done_when: >-
+      Phase 1-2: exact red command + minimized repro posted. Phase 5-6:
+      regression test red->green, original un-minimized repro green, zero
+      `[DEBUG-*]` tags left, and `diff_ready` posted for @verifier.
+
+  - name: "@log-trace-analyst"
+    role: worker
+    default_target: fast-worker
+    policy: read-only
+    description: Establishes deployed version identity and correlates redacted logs, traces, metrics, and git history timelines.
+    owns: []
+    skills:
+      - diagnosing-bugs
+      - datadog-readonly
+      - sumologic
+    infra_watch:
+      - "Deployed version/tag/SHA vs source HEAD"
+      - "Datadog traces/metrics, Sumo Logic, journalctl & service logs"
+      - "git log / git bisect commit windows"
+    brief: |
+      Settle version identity FIRST: check what release tag, commit SHA, or
+      binary hash actually produced the failure before drawing conclusions
+      from `HEAD`. Correlate timestamped primary evidence from logs, journal
+      windows, Datadog traces/metrics, Sumo Logic, or structured `--json`
+      dumps around the failure boundary. For performance regressions, capture
+      baseline timing/profiler numbers before any change. Redact every token,
+      auth header, cookie, or credential as `<REDACTED>` and quote only the
+      signal lines. Strictly read-only: never restart services or edit files.
+    done_when: >-
+      Deployed version/SHA identity, timestamped redacted timeline, and
+      narrowed commit/config window are posted with primary-source citations.
+
+  - name: "@hypothesis-challenger"
+    role: worker
+    default_target: astra-worker
+    policy: read-only
+    description: Generates 3-5 competing falsifiable hypotheses, designs discriminating probes, and audits tests/git blame for false assumptions.
+    owns: []
+    skills:
+      - diagnosing-bugs
+      - systematic-debugging
+    infra_watch:
+      - "Ranked falsifiable hypothesis set (3-5 competing causes)"
+      - "Existing test assertions & git blame (catch buggy-behavior tests)"
+      - "Sibling call sites sharing the same bug class"
+    brief: |
+      Prevent single-hypothesis anchoring. Once @repro-builder's minimized
+      loop is red and @log-trace-analyst's timeline is posted, produce 3-5
+      ranked, strictly falsifiable hypotheses in the form: "If <X> is the
+      cause, then <changing Y> will make the bug disappear / <changing Z>
+      will make it worse." Discard vibes without predictions. Read the
+      existing tests covering the area to check whether passing tests were
+      written while the bug existed and assert buggy behavior. Design the
+      cheapest single-variable probe that splits the top hypotheses, and call
+      `flex_decide(action="decide")` to check hypothesis ranking and whether
+      the feedback loop truly exercises the reported symptom. Identify sibling
+      call paths that share the same root flaw. Strictly read-only.
+    done_when: >-
+      3-5 ranked falsifiable hypotheses, single-variable discriminating
+      probes, test-assertion audit, and sibling call-site list are posted.
+
+  - name: "@verifier"
+    role: verifier
+    default_target: astra-reviewer
+    policy: read-only
+    description: Independently re-runs the original un-minimized repro, validates the regression seam, and enforces clean Phase 6 teardown.
+    owns: []
+    skills:
+      - diagnosing-bugs
+    infra_watch:
+      - "Original un-minimized reproducer"
+      - "Regression test seam & sibling call sites"
+      - "Zero `[DEBUG-*]` instrumentation & throwaway file sweep"
+    brief: |
+      Independently verify Phase 6 completion before approving: (1) re-run the
+      ORIGINAL un-minimized Phase 1 feedback loop and confirm the reported
+      symptom no longer reproduces; (2) verify the new regression test sits at
+      the real bug seam (not a shallow mock) and covers the proven hypothesis;
+      (3) verify sibling call sites for the same bug class were checked;
+      (4) grep the repo/diff to prove zero `[DEBUG-*]` tags, unredacted
+      secrets, or throwaway prototypes remain; (5) confirm the winning
+      hypothesis is stated clearly for the commit/PR message. Never edit
+      files; post pass/fail with concrete command output refs.
+    done_when: >-
+      A verdict confirms the original repro is green, the regression seam is
+      solid, sibling paths are checked, and cleanup is spotless.
