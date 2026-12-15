@@ -733,10 +733,10 @@ class DecisionClient:
         primary_key_env: str = DEFAULT_DECISION_KEY_ENV,
         token_url: Optional[str] = None,
         client_id: Optional[str] = None,
-        client_secret_env: str = DEFAULT_DECISION_CLIENT_SECRET_ENV,
+        client_secret_env: Optional[str] = None,
         fallback_url: Optional[str] = None,
         fallback_model: Optional[str] = None,
-        fallback_key_env: str = DEFAULT_FALLBACK_KEY_ENV,
+        fallback_key_env: Optional[str] = None,
         cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
         timeout_seconds: float = 30.0,
         now_fn: Callable[[], float] = time.monotonic,
@@ -759,11 +759,21 @@ class DecisionClient:
         resolved_primary_key_env = systemone_key_env if systemone_key_env is not None else primary_key_env
         resolved_token_url = token_url if token_url is not None else os.environ.get("FLEX_DECIDE_TOKEN_URL", DEFAULT_DECISION_TOKEN_URL)
         resolved_client_id = client_id if client_id is not None else os.environ.get("FLEX_DECIDE_CLIENT_ID", DEFAULT_DECISION_CLIENT_ID)
+        resolved_client_secret_env = (
+            client_secret_env
+            if client_secret_env is not None
+            else os.environ.get("FLEX_DECIDE_CLIENT_SECRET_ENV", DEFAULT_DECISION_CLIENT_SECRET_ENV)
+        )
         resolved_fallback_url = (
             fallback_url if fallback_url is not None else os.environ.get("FLEX_DECIDE_FALLBACK_URL", DEFAULT_FALLBACK_URL)
         )
         resolved_fallback_model = (
             fallback_model if fallback_model is not None else os.environ.get("FLEX_DECIDE_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
+        )
+        resolved_fallback_key_env = (
+            fallback_key_env
+            if fallback_key_env is not None
+            else os.environ.get("FLEX_DECIDE_FALLBACK_KEY_ENV", DEFAULT_FALLBACK_KEY_ENV)
         )
 
         if not isinstance(resolved_primary_url, str):
@@ -789,8 +799,8 @@ class DecisionClient:
 
         for label, env_name in (
             ("primary_key_env", resolved_primary_key_env),
-            ("client_secret_env", client_secret_env),
-            ("fallback_key_env", fallback_key_env),
+            ("client_secret_env", resolved_client_secret_env),
+            ("fallback_key_env", resolved_fallback_key_env),
         ):
             if not isinstance(env_name, str) or not env_name.strip():
                 raise DecisionError(f"{label} must be a non-empty environment variable name.")
@@ -815,10 +825,10 @@ class DecisionClient:
         self._primary_key_env = resolved_primary_key_env.strip()
         self._token_url = resolved_token_url.strip()
         self._client_id = resolved_client_id.strip()
-        self._client_secret_env = client_secret_env.strip()
+        self._client_secret_env = resolved_client_secret_env.strip()
         self._fallback_url = resolved_fallback_url.strip()
         self._fallback_model = resolved_fallback_model.strip()
-        self._fallback_key_env = fallback_key_env.strip()
+        self._fallback_key_env = resolved_fallback_key_env.strip()
         # Backwards-compatible internal attribute aliases
         self._systemone_url = self._primary_url
         self._systemone_model = self._primary_model
@@ -878,9 +888,13 @@ class DecisionClient:
             primary_token = self._get_primary_bearer_token()
 
         if self._primary_url and primary_token and not cooling_down:
+            uses_input_field = self._primary_url.rstrip("/").lower().endswith("/decisions")
+            state_value = _deep_copy_json(state, "state") if not isinstance(state, str) else state
+            if uses_input_field and not isinstance(state_value, str):
+                state_value = json.dumps(state_value, sort_keys=True)
             payload = {
                 "model": self._primary_model,
-                "state": _deep_copy_json(state, "state") if not isinstance(state, str) else state,
+                ("input" if uses_input_field else "state"): state_value,
                 "questions": _deep_copy_json(questions, "questions"),
             }
             status, body = self._invoke(self._primary_url, payload, primary_token, "Decisions API")
