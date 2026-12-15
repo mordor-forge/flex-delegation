@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -9,6 +10,27 @@ import pytest
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 HERMES_SRC = Path.home() / ".hermes" / "hermes-agent"
+
+
+def pin_standalone_env_resolution(monkeypatch) -> None:
+    """Make every loaded decision_client read ``os.environ`` (no live Hermes profile scope).
+
+    Tests stub env via monkeypatch; a host Hermes checkout on ``sys.path`` must not change how
+    ``FLEX_DECIDE_*`` resolves. Tests that exercise the profile scope install a fake module.
+    """
+    for name, module in list(sys.modules.items()):
+        if name.endswith(".decision_client") and hasattr(module, "_SECRET_SCOPE_MODULE"):
+            monkeypatch.setattr(module, "_SECRET_SCOPE_MODULE", None)
+
+
+@pytest.fixture(autouse=True)
+def _standalone_decision_env(monkeypatch):
+    # A developer shell or Hermes profile may export live FLEX_DECIDE_* settings; tests start clean.
+    for name in list(os.environ):
+        if name.startswith("FLEX_DECIDE_"):
+            monkeypatch.delenv(name, raising=False)
+    pin_standalone_env_resolution(monkeypatch)
+    yield
 
 
 def load_plugin_pkg():
@@ -94,6 +116,7 @@ def hermes_env(tmp_path, monkeypatch):
         sys.path.insert(0, str(HERMES_SRC))
 
     pkg = load_plugin_pkg()
+    pin_standalone_env_resolution(monkeypatch)
     store_mod = sys.modules["flex_delegation_pkg.store"]
     guard_mod = sys.modules["flex_delegation_pkg.policy_guard"]
     wave_mod = sys.modules["flex_delegation_pkg.wave_engine"]

@@ -199,7 +199,8 @@ def fallback_body(answers: dict[str, Any] | None = None, *, content: Any = None,
 
 def test_public_constants():
     assert dc.DEFAULT_SYSTEMONE_URL == ""
-    assert dc.DEFAULT_SYSTEMONE_MODEL == "gemini-decision-1"
+    assert dc.DEFAULT_SYSTEMONE_MODEL == "gemini-decision-2"
+    assert dc.DEFAULT_DECISION_MODEL == "gemini-decision-2"
     assert dc.DEFAULT_FALLBACK_URL == "https://api.deepseek.com/chat/completions"
     assert dc.DEFAULT_FALLBACK_MODEL == "deepseek-flash"
     assert dc.DEFAULT_COOLDOWN_SECONDS == 30.0
@@ -1419,3 +1420,148 @@ def test_cooldown_checked_before_oauth2_token_minting(monkeypatch):
     clock.advance(5.0)
     client.decide("STATE-2", QUESTIONS)
     assert token_calls == 1  # cooldown active -> did not mint token
+
+
+# ---------------------------------------------------------------------------
+# status reporting & Hermes profile secret scope
+# ---------------------------------------------------------------------------
+
+
+class FakeSecretScope:
+    """Stand-in for Hermes ``agent.secret_scope`` (multiplexed gateway, per-turn profile scope)."""
+
+    class UnscopedSecretError(RuntimeError):
+        pass
+
+    def __init__(self, mapping: dict[str, str] | None, *, multiplex: bool = True) -> None:
+        self.mapping = mapping
+        self.multiplex = multiplex
+        self.reads: list[str] = []
+
+    def get_secret(self, name: str, default: Any = None) -> Any:
+        self.reads.append(name)
+        if self.mapping is None:
+            if self.multiplex:
+                raise self.UnscopedSecretError(name)
+            return os.environ.get(name, default)
+        return self.mapping.get(name, default)
+
+    def current_secret_scope(self) -> Any:
+        return self.mapping
+
+    def is_multiplex_active(self) -> bool:
+        return self.multiplex
+
+
+OAUTH_PROFILE = {
+    "FLEX_DECIDE_URL": "https://gateway.example.com/providers/gemini/v1beta/decisions",
+    "FLEX_DECIDE_MODEL": "gemini-decision-2",
+    "FLEX_DECIDE_TOKEN_URL": "https://idp.example.com/api/oidc/token",
+    "FLEX_DECIDE_CLIENT_ID": "exon-test",
+    "FLEX_DECIDE_CLIENT_SECRET_ENV": "EXON_TEST_CLIENT_SECRET",
+    "EXON_TEST_CLIENT_SECRET": "scope-client-secret-value",
+}
+
+
+def test_status_reports_oauth2_configuration_without_secret_values(monkeypatch):
+    monkeypatch.setenv("FLEX_DECIDE_CLIENT_SECRET", "oauth-secret-value-xyz")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "deepseek-secret-value")
+    client = make_client(
+        StubTransport(),
+        token_url="https://auth.example.com/oauth/token",
+        client_id="cid-123",
+    )
+    status = client.status()
+    assert status["auth_mode"] == "oauth2_client_credentials"
+    assert status["primary_url"] == status["systemone_url"] == "https://decide.example.com/v1"
+    assert status["primary_model"] == status["systemone_model"] == "gemini-decision-2"
+    assert status["token_url"] == "https://auth.example.com/oauth/token"
+    assert status["client_id"] == "cid-123"
+    assert status["client_secret_env"] == "FLEX_DECIDE_CLIENT_SECRET"
+    assert status["client_secret_configured"] is True
+    assert status["api_key_configured"] is False
+    assert status["systemone_key_configured"] is True
+    assert status["primary_configured"] is True
+    assert status["fallback_key_env"] == "DEEPSEEK_API_KEY"
+    assert status["fallback_key_configured"] is True
+    assert status["config_source"] == "os.environ"
+    blob = json.dumps(status)
+    assert "oauth-secret-value-xyz" not in blob and "deepseek-secret-value" not in blob
+
+    monkeypatch.delenv("FLEX_DECIDE_CLIENT_SECRET")
+    status = client.status()
+    assert status["client_secret_configured"] is False
+    assert status["systemone_key_configured"] is False
+    assert status["primary_configured"] is False
+
+
+def test_status_reports_bearer_and_unconfigured_modes(monkeypatch):
+    monkeypatch.setenv("FLEX_DECIDE_API_KEY", "bearer-secret-value")
+    bearer = make_client(StubTransport()).status()
+    assert bearer["auth_mode"] == "bearer_api_key"
+    assert bearer["api_key_configured"] is True and bearer["systemone_key_configured"] is True
+    assert bearer["token_url"] == "" and bearer["client_id"] == ""
+    assert "bearer-secret-value" not in json.dumps(bearer)
+
+    none = dc.DecisionClient(transport_fn=StubTransport()).status()
+    assert none["auth_mode"] == "none"
+    assert none["primary_url"] == "" and none["primary_configured"] is False
+
+
+def test_client_resolves_config_from_hermes_profile_scope(monkeypatch):
+    """A routed profile's .env lives in the secret scope, not os.environ (multiplexed gateway)."""
+    monkeypatch.setenv("FLEX_DECIDE_URL", "https://launch-profile.example.com/v1")
+    scope = FakeSecretScope(dict(OAUTH_PROFILE))
+    monkeypatch.setattr(dc, "_SECRET_SCOPE_MODULE", scope)
+    client = dc.DecisionClient(transport_fn=StubTransport(), now_fn=FakeClock())
+    status = client.status()
+    assert status["systemone_url"] == OAUTH_PROFILE["FLEX_DECIDE_URL"]
+    assert status["systemone_model"] == "gemini-decision-2"
+    assert status["auth_mode"] == "oauth2_client_credentials"
+    assert status["client_secret_env"] == "EXON_TEST_CLIENT_SECRET"
+    assert status["client_secret_configured"] is True
+    assert status["config_source"] == "hermes_profile_scope"
+    assert status["profile_scope_active"] is True and status["multiplex_active"] is True
+    assert "scope-client-secret-value" not in json.dumps(status)
+
+
+def test_unscoped_multiplex_read_fails_closed_to_defaults(monkeypatch):
+    monkeypatch.setenv("FLEX_DECIDE_URL", "https://other-profile.example.com/v1")
+    monkeypatch.setattr(dc, "_SECRET_SCOPE_MODULE", FakeSecretScope(None, multiplex=True))
+    client = dc.DecisionClient(transport_fn=StubTransport())
+    assert client.status()["systemone_url"] == ""
+    assert client.status()["config_source"] == "os.environ"
+
+
+def test_get_decision_client_is_cached_per_profile_configuration(monkeypatch):
+    scope = FakeSecretScope(dict(OAUTH_PROFILE))
+    monkeypatch.setattr(dc, "_SECRET_SCOPE_MODULE", scope)
+    dc.reset_decision_client()
+    try:
+        first = dc.get_decision_client()
+        assert dc.get_decision_client() is first
+        assert first.status()["systemone_url"] == OAUTH_PROFILE["FLEX_DECIDE_URL"]
+
+        scope.mapping = {}  # another profile without FLEX_DECIDE_* settings
+        other = dc.get_decision_client()
+        assert other is not first
+        assert other.status()["systemone_url"] == ""
+        assert other.status()["systemone_model"] == dc.DEFAULT_DECISION_MODEL
+
+        scope.mapping = dict(OAUTH_PROFILE)
+        assert dc.get_decision_client() is first  # cooldown/token cache survive across turns
+
+        custom = dc.DecisionClient(transport_fn=StubTransport())
+        dc.reset_decision_client(custom)
+        assert dc.get_decision_client() is custom
+    finally:
+        dc.reset_decision_client()
+
+
+def test_real_secret_scope_module_is_optional(monkeypatch):
+    """Standalone (no Hermes on sys.path) resolution falls back to os.environ."""
+    monkeypatch.setattr(dc, "_SECRET_SCOPE_MODULE", dc._UNSET)
+    monkeypatch.setitem(sys.modules, "agent.secret_scope", None)
+    monkeypatch.setenv("FLEX_DECIDE_MODEL", "gemini-decision-x")
+    assert dc._secret_scope_module() is None
+    assert dc.DecisionClient(transport_fn=StubTransport()).status()["systemone_model"] == "gemini-decision-x"

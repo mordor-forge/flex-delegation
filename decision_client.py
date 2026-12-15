@@ -61,6 +61,8 @@ __all__ = [
     "NOUL_AMBIGUOUS_LOW",
     "SWARM_MODEL_PRESETS",
     "VALID_QUESTION_TYPES",
+    "CONFIG_ENV_NAMES",
+    "env_source",
     "classify_ticket",
     "evaluate_confidence_gate",
     "get_decision_client",
@@ -70,7 +72,7 @@ __all__ = [
 ]
 
 DEFAULT_DECISION_URL = ""
-DEFAULT_DECISION_MODEL = "gemini-decision-1"
+DEFAULT_DECISION_MODEL = "gemini-decision-2"
 DEFAULT_DECISION_KEY_ENV = "FLEX_DECIDE_API_KEY"
 DEFAULT_DECISION_TOKEN_URL = ""
 DEFAULT_DECISION_CLIENT_ID = ""
@@ -95,6 +97,94 @@ NOUL_AMBIGUOUS_HIGH = 0.65
 # A confidently unique choice requires a threshold strictly above chance.
 if not 0.5 < DEFAULT_MIN_CONFIDENCE <= 1.0:  # pragma: no cover - import-time invariant
     raise RuntimeError("DEFAULT_MIN_CONFIDENCE must be in (0.5, 1.0] to guarantee a unique confident choice.")
+
+# ---------------------------------------------------------------------------
+# environment resolution (Hermes profile secret scope aware)
+# ---------------------------------------------------------------------------
+
+# Non-secret configuration variables. Their values identify a backend; they are safe to report and
+# to key the per-configuration client cache on. Secret *values* are never part of this list.
+CONFIG_ENV_NAMES = (
+    "FLEX_DECIDE_URL",
+    "FLEX_DECIDE_MODEL",
+    "FLEX_DECIDE_TOKEN_URL",
+    "FLEX_DECIDE_CLIENT_ID",
+    "FLEX_DECIDE_CLIENT_SECRET_ENV",
+    "FLEX_DECIDE_FALLBACK_URL",
+    "FLEX_DECIDE_FALLBACK_MODEL",
+    "FLEX_DECIDE_FALLBACK_KEY_ENV",
+)
+
+_UNSET = object()
+_SECRET_SCOPE_MODULE: Any = _UNSET
+
+
+def _secret_scope_module() -> Any:
+    """Return Hermes' ``agent.secret_scope`` module when running inside Hermes, else ``None``.
+
+    A multiplexed Hermes gateway (``gateway.multiplex_profiles: true``) serves several profiles from
+    one process: ``os.environ`` holds only the *launch* profile's ``.env`` and every other profile's
+    ``.env`` is installed per turn as a secret scope. Reading ``os.environ`` directly therefore misses
+    a routed profile's ``FLEX_DECIDE_*`` settings (or, worse, sees another profile's).
+    """
+    global _SECRET_SCOPE_MODULE
+    if _SECRET_SCOPE_MODULE is _UNSET:
+        try:
+            import importlib
+
+            module = importlib.import_module("agent.secret_scope")
+            if not callable(getattr(module, "get_secret", None)):
+                module = None
+        except Exception:  # noqa: BLE001 - standalone use (tests, CLI) has no Hermes runtime
+            module = None
+        _SECRET_SCOPE_MODULE = module
+    return _SECRET_SCOPE_MODULE
+
+
+def _read_env(name: str, default: str = "") -> str:
+    """Resolve env var *name* through the active Hermes profile scope, falling back to ``os.environ``.
+
+    Inside Hermes this delegates to ``agent.secret_scope.get_secret`` (profile ``.env`` overlay, with
+    ``os.environ`` fallback only when that is not another profile's value). When a multiplexed
+    gateway has no scope installed, it fails closed to *default* rather than reading a foreign
+    profile's process environment.
+    """
+    module = _secret_scope_module()
+    if module is not None:
+        try:
+            value = module.get_secret(name, None)
+        except Exception:  # noqa: BLE001 - UnscopedSecretError: never fall back to os.environ
+            return default
+        return default if value is None else str(value)
+    value = os.environ.get(name)
+    return default if value is None else value
+
+
+def env_source() -> dict[str, Any]:
+    """Describe where ``FLEX_DECIDE_*`` settings resolve from (no values, only provenance)."""
+    module = _secret_scope_module()
+    if module is None:
+        return {"config_source": "os.environ", "profile_scope_active": False, "multiplex_active": False}
+    scope_active = False
+    multiplex = False
+    try:
+        scope_active = module.current_secret_scope() is not None
+    except Exception:  # noqa: BLE001
+        scope_active = False
+    try:
+        multiplex = bool(module.is_multiplex_active())
+    except Exception:  # noqa: BLE001
+        multiplex = False
+    return {
+        "config_source": "hermes_profile_scope" if scope_active else "os.environ",
+        "profile_scope_active": scope_active,
+        "multiplex_active": multiplex,
+    }
+
+
+def _config_fingerprint() -> tuple[str, ...]:
+    return tuple(_read_env(name, "").strip() for name in CONFIG_ENV_NAMES)
+
 
 _SPILL_STATUSES = frozenset({429, 503})
 _MAX_ERROR_BODY = 300
@@ -749,31 +839,31 @@ class DecisionClient:
         resolved_primary_url = (
             systemone_url
             if systemone_url is not None
-            else (primary_url if primary_url is not None else os.environ.get("FLEX_DECIDE_URL", DEFAULT_DECISION_URL))
+            else (primary_url if primary_url is not None else _read_env("FLEX_DECIDE_URL", DEFAULT_DECISION_URL))
         )
         resolved_primary_model = (
             systemone_model
             if systemone_model is not None
-            else (primary_model if primary_model is not None else os.environ.get("FLEX_DECIDE_MODEL", DEFAULT_DECISION_MODEL))
+            else (primary_model if primary_model is not None else _read_env("FLEX_DECIDE_MODEL", DEFAULT_DECISION_MODEL))
         )
         resolved_primary_key_env = systemone_key_env if systemone_key_env is not None else primary_key_env
-        resolved_token_url = token_url if token_url is not None else os.environ.get("FLEX_DECIDE_TOKEN_URL", DEFAULT_DECISION_TOKEN_URL)
-        resolved_client_id = client_id if client_id is not None else os.environ.get("FLEX_DECIDE_CLIENT_ID", DEFAULT_DECISION_CLIENT_ID)
+        resolved_token_url = token_url if token_url is not None else _read_env("FLEX_DECIDE_TOKEN_URL", DEFAULT_DECISION_TOKEN_URL)
+        resolved_client_id = client_id if client_id is not None else _read_env("FLEX_DECIDE_CLIENT_ID", DEFAULT_DECISION_CLIENT_ID)
         resolved_client_secret_env = (
             client_secret_env
             if client_secret_env is not None
-            else os.environ.get("FLEX_DECIDE_CLIENT_SECRET_ENV", DEFAULT_DECISION_CLIENT_SECRET_ENV)
+            else _read_env("FLEX_DECIDE_CLIENT_SECRET_ENV", DEFAULT_DECISION_CLIENT_SECRET_ENV)
         )
         resolved_fallback_url = (
-            fallback_url if fallback_url is not None else os.environ.get("FLEX_DECIDE_FALLBACK_URL", DEFAULT_FALLBACK_URL)
+            fallback_url if fallback_url is not None else _read_env("FLEX_DECIDE_FALLBACK_URL", DEFAULT_FALLBACK_URL)
         )
         resolved_fallback_model = (
-            fallback_model if fallback_model is not None else os.environ.get("FLEX_DECIDE_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
+            fallback_model if fallback_model is not None else _read_env("FLEX_DECIDE_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL)
         )
         resolved_fallback_key_env = (
             fallback_key_env
             if fallback_key_env is not None
-            else os.environ.get("FLEX_DECIDE_FALLBACK_KEY_ENV", DEFAULT_FALLBACK_KEY_ENV)
+            else _read_env("FLEX_DECIDE_FALLBACK_KEY_ENV", DEFAULT_FALLBACK_KEY_ENV)
         )
 
         if not isinstance(resolved_primary_url, str):
@@ -1146,16 +1236,57 @@ class DecisionClient:
         result["recommendations"] = recommendations
         return result
 
+    def auth_mode(self) -> str:
+        """``oauth2_client_credentials``, ``bearer_api_key`` or ``none`` (no primary endpoint)."""
+        if self._token_url and self._client_id:
+            return "oauth2_client_credentials"
+        if self._primary_url:
+            return "bearer_api_key"
+        return "none"
+
+    def status(self) -> dict[str, Any]:
+        """Backend configuration and cooldown state. Reports only *whether* secrets are set."""
+        now = float(self._now())
+        remaining = max(0.0, float(self.cooldown_until) - now)
+        mode = self.auth_mode()
+        api_key_configured = bool(self._env_key(self._primary_key_env))
+        client_secret_configured = bool(self._env_key(self._client_secret_env))
+        primary_credential = client_secret_configured if mode == "oauth2_client_credentials" else api_key_configured
+        result: dict[str, Any] = {
+            "auth_mode": mode,
+            "primary_url": self._primary_url,
+            "primary_model": self._primary_model,
+            "primary_configured": bool(self._primary_url) and primary_credential,
+            "primary_key_env": self._primary_key_env,
+            "api_key_configured": api_key_configured,
+            "token_url": self._token_url,
+            "client_id": self._client_id,
+            "client_secret_env": self._client_secret_env,
+            "client_secret_configured": client_secret_configured,
+            # Backwards-compatible fields (systemone_key_configured = credential for the active auth mode).
+            "systemone_url": self._systemone_url,
+            "systemone_model": self._systemone_model,
+            "systemone_key_configured": primary_credential,
+            "fallback_url": self._fallback_url,
+            "fallback_model": self._fallback_model,
+            "fallback_key_env": self._fallback_key_env,
+            "fallback_key_configured": bool(self._env_key(self._fallback_key_env)),
+            "cooldown_active": remaining > 0.0,
+            "cooldown_remaining_seconds": round(remaining, 3),
+        }
+        result.update(env_source())
+        return result
+
     # -- internals ----------------------------------------------------------
 
     @staticmethod
     def _env_key(env_name: str) -> str:
-        return os.environ.get(env_name, "").strip()
+        return _read_env(env_name, "").strip()
 
     def _redact(self, text: str, *extra_secrets: str) -> str:
         secrets: list[str] = []
         for env_name in (self._primary_key_env, self._client_secret_env, self._fallback_key_env):
-            value = os.environ.get(env_name, "").strip()
+            value = _read_env(env_name, "").strip()
             if value:
                 secrets.append(value)
         if self._cached_token:
@@ -1512,24 +1643,39 @@ class DecisionClient:
 # module-level singleton
 # ---------------------------------------------------------------------------
 
-_DEFAULT_CLIENT: Optional[DecisionClient] = None
+_DEFAULT_CLIENT: Optional[DecisionClient] = None  # explicit override installed by reset_decision_client()
+_CLIENTS: dict[tuple[str, ...], DecisionClient] = {}
+_CLIENTS_MAX = 16
 _CLIENT_LOCK = threading.Lock()
 
 
 def get_decision_client() -> DecisionClient:
-    """Return the process-wide :class:`DecisionClient`, creating it on first use."""
-    global _DEFAULT_CLIENT
+    """Return the :class:`DecisionClient` for the active configuration, creating it on first use.
+
+    Clients are cached per non-secret ``FLEX_DECIDE_*`` configuration as resolved through the active
+    Hermes profile scope, so a multiplexed gateway serving several profiles gives each profile the
+    client its own ``.env`` describes (and keeps that client's cooldown/token cache across turns).
+    An override installed with :func:`reset_decision_client` always wins.
+    """
     with _CLIENT_LOCK:
-        if _DEFAULT_CLIENT is None:
-            _DEFAULT_CLIENT = DecisionClient()
-        return _DEFAULT_CLIENT
+        if _DEFAULT_CLIENT is not None:
+            return _DEFAULT_CLIENT
+        key = _config_fingerprint()
+        client = _CLIENTS.get(key)
+        if client is None:
+            client = DecisionClient()
+            _CLIENTS[key] = client
+            while len(_CLIENTS) > _CLIENTS_MAX:
+                _CLIENTS.pop(next(iter(_CLIENTS)))
+        return client
 
 
 def reset_decision_client(client: Optional[DecisionClient] = None) -> None:
-    """Test helper: swap or clear the process-wide singleton."""
+    """Test helper: install *client* as an override, or clear the override and the per-config cache."""
     global _DEFAULT_CLIENT
     with _CLIENT_LOCK:
         _DEFAULT_CLIENT = client
+        _CLIENTS.clear()
 
 
 # Convenience module-level recipes bound to the singleton.

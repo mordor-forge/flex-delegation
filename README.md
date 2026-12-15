@@ -108,7 +108,7 @@ The `flex_decide` typed decision client reads these `FLEX_DECIDE_*` environment 
 support for both direct API keys and OAuth2 client-credentials flows for enterprise AI gateways):
 
 - `FLEX_DECIDE_URL`: Typed Decisions API endpoint URL (HTTPS).
-- `FLEX_DECIDE_MODEL`: Default model ID for primary decision calls (default: `gemini-decision-1`).
+- `FLEX_DECIDE_MODEL`: Default model ID for primary decision calls (default: `gemini-decision-2`).
 - `FLEX_DECIDE_API_KEY`: Static bearer API key (used when OAuth2 client credentials are not set).
 - `FLEX_DECIDE_TOKEN_URL`: OAuth2 token endpoint for client-credentials exchange (HTTPS).
 - `FLEX_DECIDE_CLIENT_ID`: OAuth2 client ID.
@@ -117,6 +117,21 @@ support for both direct API keys and OAuth2 client-credentials flows for enterpr
 - `FLEX_DECIDE_FALLBACK_URL`: OpenAI-compatible fallback chat completions URL (default: `https://api.deepseek.com/chat/completions`).
 - `FLEX_DECIDE_FALLBACK_MODEL`: Default model ID for fallback calls (default: `deepseek-flash`).
 - `FLEX_DECIDE_FALLBACK_KEY_ENV`: Constructor-configurable env var name for the fallback API key (default: `DEEPSEEK_API_KEY`).
+
+Inside Hermes these names resolve through the active profile's secret scope
+(`agent.secret_scope.get_secret`), so each profile's own `.env` applies. This matters on a
+multiplexed gateway (`gateway.multiplex_profiles: true`): the process is launched with the *launch*
+profile's `HERMES_HOME` and `.env` in `os.environ`, while a routed profile's `.env` (for example
+`~/.hermes/profiles/<name>/.env`) is only installed per turn as a scope. Reading `os.environ` there
+shows the launch profile's values (or none). Clients are cached per non-secret configuration, so
+each profile keeps its own cooldown and OAuth2 token cache. Outside Hermes, `os.environ` is used.
+
+`flex_decide(action="status")` reports `auth_mode` (`oauth2_client_credentials`, `bearer_api_key`
+or `none`), `primary_url`/`primary_model`, `token_url`, `client_id`, `client_secret_env`,
+`client_secret_configured`, `primary_key_env`, `api_key_configured`, `primary_configured`,
+`fallback_*`, cooldown state and `config_source` (`hermes_profile_scope` or `os.environ`). The
+legacy `systemone_url`, `systemone_model` and `systemone_key_configured` (credential for the active
+auth mode) stay. Secret values are never returned, only whether they are set.
 
 ## Tests
 

@@ -422,19 +422,8 @@ def flex_decide_tool(args: dict[str, Any], **kwargs: Any) -> str:
             return _ok(**dict(result))
 
         if action == "status":
-            now = float(client._now())
-            remaining = max(0.0, float(client.cooldown_until) - now)
-            # Never expose secret values: report only whether each key environment variable is set.
-            return _ok(
-                systemone_url=str(client._systemone_url),
-                systemone_model=str(client._systemone_model),
-                fallback_url=str(client._fallback_url),
-                fallback_model=str(client._fallback_model),
-                systemone_key_configured=bool(os.environ.get(client._systemone_key_env, "").strip()),
-                fallback_key_configured=bool(os.environ.get(client._fallback_key_env, "").strip()),
-                cooldown_active=remaining > 0.0,
-                cooldown_remaining_seconds=round(remaining, 3),
-            )
+            # Never expose secret values: DecisionClient.status() reports only whether each is set.
+            return _ok(**client.status())
 
         raise DecisionError(f"Unknown flex_decide action {action!r}.")
     except Exception as exc:
