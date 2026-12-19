@@ -477,10 +477,10 @@ RECOMMENDED_PRESETS: dict[str, dict[str, Any]] = {
         "default_policy": "full",
         "description": "Fast all-round worker and coding generalist via DeepSeek API.",
     },
-    "hydrogen-worker": {
+    "helium-worker": {
         "kind": "model",
         "provider": "google-ai-ultra",
-        "model": "gemini-4-hydrogen",
+        "model": "gemini-helium",
         "reasoning_effort": "low",
         "cost_tier": "paid",
         "default_policy": "full",

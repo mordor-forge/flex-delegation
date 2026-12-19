@@ -198,9 +198,9 @@ SWARM_MODEL_PRESETS: dict[str, dict[str, str]] = {
         "cost_tier": "paid",
         "description": "Fast, low-cost general worker for triage, research, and routine tasks.",
     },
-    "hydrogen-worker": {
+    "helium-worker": {
         "provider": "google-ai-ultra",
-        "model": "gemini-4-hydrogen",
+        "model": "gemini-helium",
         "cost_tier": "paid",
         "description": "Balanced multimodal worker for general reasoning, analysis, and tool use.",
     },

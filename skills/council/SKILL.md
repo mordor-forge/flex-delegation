@@ -19,7 +19,7 @@ Before convening a review/audit council:
 If the user explicitly named all 3 delegates (and their tool scope), proceed directly without asking. Otherwise, ask **one** `clarify` form proposing the **Free 3-model default ($0)** and letting the user override:
 
 1. **Council members (3 delegates):**
-   - **Fast Multi-Vendor Council (Recommended):** `fast-worker` (DeepSeek Flash) + `hydrogen-worker` (Gemini 4 Hydrogen) + `astra-reviewer` (GPT-6.3 Astra, `read-only`).
+   - **Fast Multi-Vendor Council (Recommended):** `fast-worker` (DeepSeek Flash) + `helium-worker` (Gemini Helium) + `astra-reviewer` (GPT-6.3 Astra, `read-only`).
    - **Deep Frontier Council (3 vendors, high effort):** `neon-deep` (Gemini 4 Neon) + `deep-architect` (Claude Opus 5.5) + `astra-reviewer` (GPT-6.3 Astra, `read-only`).
    - **Local Council ($0):** `local-worker` (Qwen 3.5 32B via Ollama) + `fast-worker` + `astra-reviewer`.
    - *(User can pick `Other` to name any 3 routes, aliases, profiles, or `<provider>/<model>` targets — define ephemeral `scope="session"` routes via `flex_delegation` if needed.)*
@@ -60,7 +60,7 @@ Rounds: 2
 | Delegate | Round 1 | Round 2 |
 | --- | --- | --- |
 | fast-worker | 7/10 | 9/10 |
-| hydrogen-worker | 8/10 | 9/10 |
+| helium-worker | 8/10 | 9/10 |
 | astra-reviewer | 7/10 | 9/10 |
 ```
 

@@ -297,7 +297,7 @@ def test_instantiate_creates_swarm_and_members_with_target_overrides(templates_m
         repo_path=str(PLUGIN_ROOT),
         workspace_mode="shared",
         target_overrides={
-            "log-trace-analyst": "hydrogen-worker",
+            "log-trace-analyst": "helium-worker",
             "@repro-builder": "code-worker",
         },
         extra_context="Focus on the race condition in worker startup.",
@@ -325,7 +325,7 @@ def test_instantiate_creates_swarm_and_members_with_target_overrides(templates_m
 
     # External-state read-back: the persisted board members carry the overrides.
     log_member = broker.board.get_member("dbh-1", "@log-trace-analyst")
-    assert log_member["target"] == "hydrogen-worker"
+    assert log_member["target"] == "helium-worker"
     assert log_member["role"] == "worker"
     repro_member = broker.board.get_member("dbh-1", "@repro-builder")
     assert repro_member["target"] == "code-worker"

@@ -46,7 +46,7 @@ store_mod = sys.modules[f"{_PKG}.store"]
 
 EXPECTED_PRESETS = [
     "fast-worker",
-    "hydrogen-worker",
+    "helium-worker",
     "astra-worker",
     "astra-reviewer",
     "code-worker",
@@ -1143,7 +1143,7 @@ def test_recommend_filters_by_route_catalog(keys):
 
 def test_recommend_filters_by_provider_models(keys):
     fw = dc.SWARM_MODEL_PRESETS["fast-worker"]
-    hw = dc.SWARM_MODEL_PRESETS["hydrogen-worker"]
+    hw = dc.SWARM_MODEL_PRESETS["helium-worker"]
     catalog = {
         "providers": {
             fw["provider"].removeprefix("custom:"): {"models": [fw["model"]]},
@@ -1158,7 +1158,7 @@ def test_recommend_filters_by_provider_models(keys):
     result = make_client(transport).recommend_swarm_models("goal", ROLES, catalog)
 
     criteria = transport.calls[0].payload["questions"]["role_0"]["criteria"]
-    assert {"fast-worker", "hydrogen-worker"} <= set(criteria)
+    assert {"fast-worker", "helium-worker"} <= set(criteria)
     assert set(result["recommendations"]) == {"implementer", "reviewer"}
 
 

@@ -19,7 +19,7 @@ Pick the cheapest preset that fits the task's actual shape:
 | Task shape | Default `target` | Effort / Policy | Why |
 |---|---|---|---|
 | Fast focused research, SWE investigation, general subagent | `fast-worker` (`deepseek/deepseek-flash`) | `low` | Fast, capable general-purpose worker. |
-| Fast multimodal / web / general worker | `hydrogen-worker` (`google-ai-ultra/gemini-4-hydrogen`) | `low` | Fast Gemini worker for general tasks. |
+| Fast multimodal / web / general worker | `helium-worker` (`google-ai-ultra/gemini-helium`) | `low` | Fast Gemini worker for general tasks. |
 | Local coding, refactoring, shell/CLI & running tests | `code-worker` (`deepseek/deepseek-flash`) | `medium`, `code-only` | Focused coding worker with write-scoped policy. |
 | Independent coding / analysis worker | `astra-worker` (`openai-codex/gpt-6.3-astra`) | `low` | OpenAI Codex worker for coding and analysis. |
 | Surgical diff/patch review, data/log analysis | `astra-reviewer` (`openai-codex/gpt-6.3-astra`) | `high`, `read-only` | High-effort read-only reviewer. |

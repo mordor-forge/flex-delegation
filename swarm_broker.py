@@ -508,7 +508,7 @@ class HermesHarnessAdapter(HarnessAdapter):
         if role == "verifier":
             candidates.append("astra-reviewer")
         else:
-            candidates += ["fast-worker", "hydrogen-worker", "code-worker"]
+            candidates += ["fast-worker", "helium-worker", "code-worker"]
         # If a recommended preset was never seeded, fall back to its free catalog route
         # directly (never silently onto a paid parent model).
         for preset_name in list(candidates):
